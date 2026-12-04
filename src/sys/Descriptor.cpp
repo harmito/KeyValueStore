@@ -12,3 +12,6 @@ desc& desc::operator = (desc&& other){
     other.d = -1;
     return *this;
 }
+int desc::get(){
+    return d;
+}

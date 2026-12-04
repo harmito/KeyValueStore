@@ -26,7 +26,7 @@ class AList{
         }
     };
     explicit AList(const std::string port){
-        hints.ai_family   = AF_UNSPEC; 
+        hints.ai_family   = AF_INET; 
         hints.ai_socktype = SOCK_STREAM;
         hints.ai_flags = AI_PASSIVE;
         int rc = getaddrinfo(nullptr, port.c_str(),&hints,&res);
@@ -61,6 +61,5 @@ class AList{
     ALIterator end() const{
         return ALIterator(nullptr);
     }
-    
-    
+
 };
