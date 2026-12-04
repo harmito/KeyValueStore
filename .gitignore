@@ -1,0 +1,42 @@
+# Claude Code
+CLAUDE.md
+CLAUDE.local.md
+.claude/
+.mcp.json
+
+# Build outputs
+/build*/
+*.o
+*.d
+*.a
+*.so
+/jomad
+/joma
+/joma-load
+/tests/test_layer_[0-9]
+
+# Runtime data and crash output
+/data/
+core
+core.*
+vgcore.*
+perf.data
+perf.data.old
+
+# LaTeX build files (the report)
+*.aux
+*.bbl
+*.blg
+*.fdb_latexmk
+*.fls
+*.log
+*.out
+*.synctex.gz
+*.toc
+
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
