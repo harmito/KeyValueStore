@@ -8,11 +8,11 @@ class desc{
     explicit desc(){
         d = -1;
     };
-    int get();
+  
     ~desc();
     desc(const desc&) = delete;
     desc& operator=(const desc&) = delete;
     desc(desc&& other) noexcept;
-    desc& operator=(desc&&);
+    desc& operator=(desc&&) noexcept;
     int get() const;
 };

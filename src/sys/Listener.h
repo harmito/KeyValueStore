@@ -4,6 +4,8 @@
 #include "Descriptor.h"
 #include "syserror_handler.h"
 #include <system_error>
+#include "Stream.h"
+
 class Listener{
     desc skd;
     public:
@@ -32,5 +34,15 @@ class Listener{
         throw std::runtime_error("couldn't find anything to listen to");
     }
 
+    int err(){
+        return (skd.get() == -1);
+    }
+    Stream accept(){
+        sockaddr_storage peer{};
+        socklen_t len = sizeof peer;
+
+        Stream sd(sys_check(::accept(skd.get(),reinterpret_cast<sockaddr*>(&peer),&len),"accept"));
+        return sd;
+    }
     
 };  

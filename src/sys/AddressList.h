@@ -41,6 +41,7 @@ class AList{
     AList(const AList& oth) = delete;
     AList(AList&& oth) noexcept{
         if(res != oth.res){
+            if(res != nullptr) freeaddrinfo(res);
             res = oth.res;
             
             oth.res = nullptr;
@@ -48,7 +49,7 @@ class AList{
     }
     AList& operator = (AList&& oth) noexcept{
         if(res == oth.res) return *this;
-        
+        if(res != nullptr) freeaddrinfo(res);
         res = oth.res;
         
         oth.res = nullptr;
