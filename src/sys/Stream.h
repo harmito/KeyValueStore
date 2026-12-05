@@ -54,4 +54,20 @@ class Stream{
             
         }
     }
+    size_t recv_some(char* buf, size_t cap){
+        while(1){
+            try{
+                int n = sys_check(recv(sd.get(),buf,cap,0),"recv");
+                return n;
+            }catch(std::system_error& e){
+                if(e.code().value() == EINTR){
+                    
+                    //retry
+                }
+                else throw; //else throw so recv_some only returns a >= 0 value
+            }
+        }
+       
+        
+    }
 };
