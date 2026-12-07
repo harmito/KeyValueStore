@@ -17,3 +17,13 @@ add_executable(main src/sys/main.cpp)
 target_link_libraries(main PRIVATE jomakv_core)
 target_include_directories(jomakv_core PUBLIC src)
 target_link_libraries(jomakv_core PUBLIC Threads::Threads)
+
+# Tests: build, then run with `ctest --test-dir <build folder> --output-on-failure`
+enable_testing()
+add_executable(test_layer_0 tests/test_layer_0.cpp)
+target_link_libraries(test_layer_0 PRIVATE jomakv_core)
+add_test(NAME layer_0 COMMAND test_layer_0)
+
+# A slowed-down Channel to watch: ./demo_channel [workers] [capacity] [items] [produce_ms] [work_ms]
+add_executable(demo_channel tests/demo_channel.cpp)
+target_link_libraries(demo_channel PRIVATE jomakv_core)
