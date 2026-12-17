@@ -23,6 +23,9 @@ vgcore.*
 perf.data
 perf.data.old
 
+# Report: the LaTeX sources stay local
+report/*.tex
+
 # LaTeX build files (the report)
 *.aux
 *.bbl

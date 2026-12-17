@@ -19,7 +19,7 @@
 |---|---|---|
 | Tags | 1 to 32 letters or digits, chosen by the client. `*` is never a tag | so a reply can never look like an untagged line |
 | Longest line | 8 KB, longer is `BAD line-too-long` and the connection is closed | the server can't resynchronise inside a line it refused to read |
-| Largest value | 1 MB in Layer 0, larger is `BAD value-too-large` | keeps one request's memory bounded |
+| Largest value | 1 MB in Layer 0, larger is `BAD value-too-large` and the connection is closed | keeps one request's memory bounded; the server can't tell where the next request starts |
 | Case | command names are case-insensitive (`put` = `PUT`); keys and tags are case-sensitive | friendly to humans typing in `joma`, exact for data |
 | Keys | 1 to 512 bytes of printable ASCII (`!` to `~`), no spaces, not starting with `{` | a key must be one word, and must never be mistaken for a literal |
 | Where the TTL goes | optional `TTL <ms>` after the key, value always last: `PUT k TTL 500 {5}` | the literal is always the last word, so the parser never looks past it |
@@ -95,13 +95,14 @@ A version is `<physical ms>.<logical counter>.<node-id>` (a hybrid logical clock
 | `BAD wrong-arguments` | too few or too many arguments, or an argument of the wrong kind (a non-number where a number is needed) |
 | `BAD bad-key` | the key breaks the key rules |
 | `BAD bad-tag` | the tag breaks the tag rules (the reply then uses `*` instead of the tag) |
-| `BAD line-too-long` | the line is over 8 KB; the server then closes the connection |
-| `BAD value-too-large` | `{n}` is over the limit |
+| `BAD line-too-long` | the line is over 8 KB; the tag is unknown, so the reply is `* BAD line-too-long`, then `* BYE line-too-long`, and the server closes the connection |
+| `BAD value-too-large` | `{n}` is over the limit; the server then closes the connection |
+| `BAD bad-literal` | the n bytes of a literal are not followed by `⏎`; the server then closes the connection, since it no longer knows where requests start |
 | `NO not-a-peer` | a server-to-server command from a client that didn't send `HELLO` |
 
 ## Layer 0 (Homework 1)
 
-The server stores nothing yet. Every request that parses gets `<tag> OK recognised <COMMAND> <what was parsed>`, and everything else gets the `BAD` replies above.
+The server stores nothing yet. Every request that parses gets `<tag> OK recognised <COMMAND> <what was parsed>`, and everything else gets the `BAD` (or `NO not-a-peer`) replies above. `QUIT` is the exception: it already does what it says, `OK BYE`, then close.
 
 ```
 C: a2 PUT greeting {11}⏎hello world⏎
@@ -109,3 +110,26 @@ S: a2 OK recognised PUT key=greeting bytes=11⏎
 C: a5 FLY away⏎
 S: a5 BAD unknown-command⏎
 ```
+
+What "what was parsed" holds, per command (code: `src/proto/Recognizer.h`):
+
+| command | confirmation |
+|---|---|
+| PING, BEGIN, COMMIT, ABORT, STATS, ROOT | `OK recognised PING` (nothing after the name) |
+| GET, DEL, TTL | `key=<key>` |
+| PUT, INSERT, REPLACE | `key=<key> [ttl=<ms>] bytes=<n>` |
+| INCRBY | `key=<key> amount=<amount>` |
+| TOUCH | `key=<key> ms=<ms>` or `ms=NEVER` |
+| SCAN | `pattern=<pattern> [limit=<count>]` |
+| WATCH, UNWATCH | `pattern=<pattern>` |
+| HELLO | `node=<node-id>` |
+| APPLY | `key=<key> version=<version> op=PUT [ttl=<ms>] bytes=<n>` or `op=DEL` |
+| TREE, PULL | `position=<n>` |
+
+Details the parser settles:
+
+- Words are separated by one or more spaces; blank lines are ignored.
+- `TTL`, `LIMIT` and `NEVER` are case-insensitive, like command names, and are echoed in capitals.
+- Numbers (`ms`, `count`, positions) are 1 to 18 digits, so they fit in 64 bits; `INCRBY`'s amount is a signed 64-bit integer; `LIMIT 0` is `wrong-arguments`.
+- A `{n}` with more than 7 digits is `value-too-large` without being converted, so `{4294967295}` can't overflow or reserve memory.
+- A literal sent to a command that takes no value is `wrong-arguments` (its bytes are still read, so the stream stays in step).
