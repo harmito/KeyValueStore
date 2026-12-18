@@ -6,6 +6,8 @@
 #include <system_error>
 #include <cstring>
 #include <string_view>
+#include <optional>
+#include <fcntl.h>
 class Stream{
     desc sd;
 
@@ -35,6 +37,17 @@ class Stream{
             }
         }
         throw std::runtime_error("couldn't connect to anything");
+    }
+    std::optional<ssize_t> try_send(std::string_view buf){
+        ssize_t a = send(sd.get(),buf.data(),buf.size(),MSG_NOSIGNAL);
+
+        if(a == -1 && (errno == EAGAIN || errno == EINTR || errno == EWOULDBLOCK)){
+            return std::nullopt;
+        }else if(a == -1){
+            sys_check(a,"send");
+        }
+        return a;
+
     }
     void send_all(std::string_view data){
         int total = data.size();
@@ -67,7 +80,20 @@ class Stream{
                 else throw; //else throw so recv_some only returns a >= 0 value
             }
         }
-       
-        
+    }
+    std::optional<size_t> try_recv(char* buf, size_t cap){
+        ssize_t n = recv(sd.get(),buf,cap,0);
+
+        if(n == -1 && (errno == EAGAIN || errno == EINTR || errno == EWOULDBLOCK)){
+            return std::nullopt;
+        }else if(n == -1){
+            sys_check(n,"recv");
+        }
+        return n;
+    }
+
+    void set_nonblocking(){
+        int flags = sys_check(fcntl(sd.get(), F_GETFL),"fcntl");           // read the current flags
+        sys_check(fcntl(sd.get(), F_SETFL, flags | O_NONBLOCK),"fcntl");   // add one, keep the others
     }
 };

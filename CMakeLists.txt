@@ -33,6 +33,11 @@ add_executable(test_layer_0 tests/test_layer_0.cpp)
 target_link_libraries(test_layer_0 PRIVATE jomakv_core)
 add_test(NAME layer_0 COMMAND test_layer_0)
 
+add_executable(test_layer_1 tests/test_layer_1.cpp)
+target_link_libraries(test_layer_1 PRIVATE jomakv_core)
+target_compile_definitions(test_layer_1 PRIVATE JOMAD="$<TARGET_FILE:jomad>")
+add_dependencies(test_layer_1 jomad)
+add_test(NAME layer_1 COMMAND test_layer_1)
 # A slowed-down Channel to watch: ./demo_channel [workers] [capacity] [items] [produce_ms] [work_ms]
 add_executable(demo_channel tests/demo_channel.cpp)
 target_link_libraries(demo_channel PRIVATE jomakv_core)

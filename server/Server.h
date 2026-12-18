@@ -31,7 +31,10 @@ class Server{
         for(int w = 1; w <= nworkers; ++w){
             workers.push_back(std::make_unique<Thread>([this, w]{ work(w); }));
         }
-        std::fprintf(stderr, "jomad: listening on port %s with %d workers\n", port.c_str(), nworkers);
+        std::fprintf(stdout, "%u\n", listener.port());
+        std::fflush(stdout);
+
+        
     }
 
     // Stop handing out clients; ~Thread then waits for each worker to finish its current one.
@@ -52,6 +55,9 @@ class Server{
     Server(const Server&) = delete;
     Server& operator=(const Server&) = delete;
 
+    uint16_t get_port(){
+        return listener.port();
+    }
     private:
 
     // A worker: serve one client at a time until the Channel is closed.
