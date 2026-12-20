@@ -25,7 +25,7 @@ class Listener{
 
                 continue;
             }
-            
+             
             if(listen(sk.get(),5) != -1){
                 Listener pl(std::move(sk));
                 return pl;
@@ -34,6 +34,9 @@ class Listener{
         throw std::runtime_error("couldn't find anything to listen to");
     }
 
+    int get(){
+        return skd.get();
+    }
     int err(){
         return (skd.get() == -1);
     }

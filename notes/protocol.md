@@ -21,7 +21,7 @@
 | Longest line | 8 KB, longer is `BAD line-too-long` and the connection is closed | the server can't resynchronise inside a line it refused to read |
 | Largest value | 1 MB in Layer 0, larger is `BAD value-too-large` and the connection is closed | keeps one request's memory bounded; the server can't tell where the next request starts |
 | Case | command names are case-insensitive (`put` = `PUT`); keys and tags are case-sensitive | friendly to humans typing in `joma`, exact for data |
-| Keys | 1 to 512 bytes of printable ASCII (`!` to `~`), no spaces, not starting with `{` | a key must be one word, and must never be mistaken for a literal |
+| Keys | 1 to 512 bytes of printable ASCII (`!` to `~`), no spaces, not starting with `{`, no `*` or `?` | a key must be one word, and must never be mistaken for a literal; `*` and `?` are the wildcards of SCAN and WATCH patterns, so a pattern never has to tell a wildcard from a key character |
 | Where the TTL goes | optional `TTL <ms>` after the key, value always last: `PUT k TTL 500 {5}` | the literal is always the last word, so the parser never looks past it |
 | Time unit | milliseconds, whole numbers | one unit everywhere, no fractions |
 | Reason words after NO / BAD | one lowercase word with dashes (`not-found`) | programs can compare them; humans can read them |

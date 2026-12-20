@@ -16,23 +16,24 @@ class Recognizer{
     struct Reply{
         std::string text;               // one or more lines, each ending in \r\n
         bool close = false;             // close the connection after sending it
+        bool bad_rq = false;
     };
 
     Reply reply_to(const Request& r){
         if(!r.error.empty()) return framing_error(r);
-        if(r.words.empty() || !is_tag(r.words[0])) return {"* BAD bad-tag\r\n"};
+        if(r.words.empty() || !is_tag(r.words[0])) return {"* BAD bad-tag\r\n",0,1};
 
         const std::string& tag = r.words[0];
-        if(r.words.size() < 2) return {tag + " BAD unknown-command\r\n"};
+        if(r.words.size() < 2) return {tag + " BAD unknown-command\r\n",0,1};
         std::string cmd = upper(r.words[1]);
         std::vector<std::string> args(r.words.begin() + 2, r.words.end());
 
         std::string detail;             // what was recognised, e.g. "key=k bytes=2"
         std::string why = check(cmd, args, r, detail);
-        if(why == "not-a-peer") return {tag + " NO not-a-peer\r\n"};
-        if(!why.empty()) return {tag + " BAD " + why + "\r\n"};
+        if(why == "not-a-peer") return {tag + " NO not-a-peer\r\n", 0, 1};
+        if(!why.empty()) return {tag + " BAD " + why + "\r\n", 0, 1};
 
-        if(cmd == "QUIT") return {tag + " OK BYE\r\n", true};
+        if(cmd == "QUIT") return {tag + " OK BYE\r\n", true,0};
         if(cmd == "HELLO") peer = true;
         return {tag + " OK recognised " + cmd + (detail.empty() ? "" : " " + detail) + "\r\n"};
     }
@@ -125,8 +126,8 @@ class Recognizer{
 
     Reply framing_error(const Request& r){
         std::string tag = !r.words.empty() && is_tag(r.words[0]) ? r.words[0] : "*";
-        if(r.error == "line-too-long") return {"* BAD line-too-long\r\n* BYE line-too-long\r\n", true};
-        return {tag + " BAD " + r.error + "\r\n", true};       // value-too-large, bad-literal
+        if(r.error == "line-too-long") return {"* BAD line-too-long\r\n* BYE line-too-long\r\n", true,1};
+        return {tag + " BAD " + r.error + "\r\n", true,1};       // value-too-large, bad-literal
     }
 
     // 1 to 32 letters or digits.
@@ -137,16 +138,18 @@ class Recognizer{
     }
 
     // 1 to 512 bytes from '!' to '~' (so no spaces), not starting with '{'.
-    static bool is_key(const std::string& s){
+    // Only patterns may contain the wildcards * and ?.
+    static bool is_word(const std::string& s, bool wildcards){
         if(s.empty() || s.size() > 512 || s[0] == '{') return false;
-        for(unsigned char c : s) if(c < '!' || c > '~') return false;
+        for(unsigned char c : s){
+            if(c < '!' || c > '~') return false;
+            if(!wildcards && (c == '*' || c == '?')) return false;
+        }
         return true;
     }
 
-    // Patterns follow the key rules; * and ? are ordinary key characters.
-    static bool is_pattern(const std::string& s){
-        return is_key(s);
-    }
+    static bool is_key(const std::string& s){ return is_word(s, false); }
+    static bool is_pattern(const std::string& s){ return is_word(s, true); }
 
     // A whole number that fits in 64 bits: 1 to 18 digits.
     static bool is_number(const std::string& s){
