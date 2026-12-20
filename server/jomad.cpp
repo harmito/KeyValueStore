@@ -1,7 +1,7 @@
 // jomad: the jomakv server.
 //   ./jomad [-p port] [-w workers] [-q queue capacity]
 
-#include "Server.h"
+#include "Reactor.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -33,7 +33,7 @@ int main(int argc, char** argv){
     }
 
     try{
-        Server server(port, workers, queue);
+        Reactor server(port);
         server.run();
     }catch(const std::exception& e){
         std::fprintf(stderr, "jomad: %s\n", e.what());

@@ -7,8 +7,13 @@
 #include "sys/Buffer.h"
 #include "app/KeySpace.h"
 #include "proto/Recognizer.h"
+#include "sys/ResultQueue.h"
+#include "sys/Pipe.h"
+#include "Jobs.h"
+#include "sys/Channel.h"
 #include <unordered_map>
-
+#include "sys/Threads.h"
+#include "app/Executor.h"
 struct Connection{
     Stream s;
     bool closing = false;
@@ -16,19 +21,41 @@ struct Connection{
     Recognizer rq;
     Buffer b;
 
-    Connection(Stream s1) : s(std::move(s1)){}
+    uint64_t id;
+    bool busy = false;
+    std::deque<Request> waiting;
+    Connection(Stream s1, int id) : s(std::move(s1)), id(id) {}
 };
 class Reactor{
     Listener l;
     PollSet poller;
     std::unordered_map<int,Connection> mp;
     std::vector<int> brakes;
+    Pipe pip;
+    ResultQueue<Result> results;
+    int queue_Size = 1024;
+    int number_Workers = 10;
+    Channel<Job> jobs;
+   
+    KeySpace ks;
+    Executor eex;
 
+    std::vector<std::unique_ptr<Thread>> workers;
+    int counter = 0;
     public:
     
-    explicit Reactor(const std::string port) : l(Listener::open(port)){
+    explicit Reactor(const std::string port) : l(Listener::open(port)), jobs(queue_Size), eex(ks){
         l.set_nonblocking();
+        poller.add(pip.read_fd());
         poller.add(l.get());
+
+
+        for(int w = 1; w <= number_Workers; ++w){
+            workers.push_back(std::make_unique<Thread>([this, w]{ work(w); }));
+        }
+    }
+    ~Reactor(){
+        jobs.close();
     }
 
     void run(){
@@ -36,7 +63,11 @@ class Reactor{
             for(auto p : poller.wait(-1)){
                 if(p.fd == l.get()){
                     accept_all();
-                }else{
+
+                }else if (pip.read_fd() == p.fd){
+                    handle_Results();
+                }
+                else{
                     handle_Client(p);
 
                 }
@@ -57,8 +88,30 @@ class Reactor{
 
             while(auto p = l.try_accept()){
                 poller.add(p->get());
-                mp.insert({p->get(),Connection(std::move(*p))});
+                mp.insert({p->get(),Connection(std::move(*p), ++counter)});
 
+            }
+        }
+        void pump(int fd, Connection& c){
+            while(!c.busy && !c.closing && !c.waiting.empty()){
+                Request req = std::move(c.waiting.front());
+                c.waiting.pop_front();
+
+                Recognizer::Reply rp = c.rq.reply_to(req);
+        
+                if(rp.bad_rq || rp.close) {
+                    c.b.append(rp.text);
+                    poller.set_write(fd,1);
+                    if(rp.close){
+                        c.closing = 1;
+                        c.waiting.clear();
+                        break;
+                    }
+                }
+                else{
+                    jobs.push({fd,c.id, std::move(req)});
+                    c.busy = true;
+                }
             }
         }
         void handle_Client(const Event& e){
@@ -70,7 +123,7 @@ class Reactor{
                 brakes.push_back(e.fd);
                 return;
             }
-            if(e.readable){
+            if(e.readable && !c.closing){
                 try{
                     char chunk[4096];
                     while(auto n = c.s.try_recv(chunk, sizeof chunk)){
@@ -80,19 +133,13 @@ class Reactor{
 
                     while(auto req = c.reader.next()){
                         
-                        Recognizer::Reply rp = c.rq.reply_to(*req);
-                
-                        if(rp.bad_rq || rp.close) {
-                            c.b.append(rp.text);
-                            poller.set_write(e.fd,1);
-                        }
-                        if(rp.close){
-                            c.closing = 1;
-                            //brakes.push_back(e.fd);
-                            break;
-                        }
+                        c.waiting.push_back(std::move(*req));
+                       
                     }
+
+                    pump(e.fd,c);
                 } catch(std::exception& ex){
+                    c.closing = true; brakes.push_back(e.fd);
                     std::fprintf(stderr, "client %d: %s\n", e.fd, ex.what());
                 }
             }
@@ -107,12 +154,40 @@ class Reactor{
                         if(c.closing) brakes.push_back(e.fd);
                     }
                 } catch(std::exception& ex){
+                    c.closing = true; brakes.push_back(e.fd);
                     std::fprintf(stderr, "client %d: %s\n", e.fd, ex.what());
                 }
                 
             }   
         
         }
-    
+        
+
+        void handle_Results(){
+
+            pip.drain();
+
+            std::deque<Result> d = results.take_all();
+
+            for(auto i : d){
+                auto it = mp.find(i.fd);
+                if(it == mp.end() || it->second.id != i.id) continue;
+
+                Connection& c = it->second;
+                c.b.append(i.text);
+                poller.set_write(i.fd, true);
+                
+                c.busy = false;
+                pump(i.fd, c);
+            }
+
+        }
+
+        void work(int w){
+            while(auto job = jobs.pop()){
+                std::string text = eex.run(job->rq);                     
+                results.push(Result{job->fd, job->id, std::move(text)}, pip); 
+            }   
+        }
 
 };
