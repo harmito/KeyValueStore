@@ -6,7 +6,12 @@ class CondVar{
     public:
 
     CondVar(){
-        if(int rc = pthread_cond_init(&raw, nullptr); rc != 0){
+        pthread_condattr_t attr;
+        pthread_condattr_init(&attr);
+        pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
+        int rc = pthread_cond_init(&raw, &attr);
+        pthread_condattr_destroy(&attr);
+        if (rc != 0) {
             throw std::system_error(rc, std::generic_category(), "pthread_cond_init");
         }
     }
@@ -28,6 +33,13 @@ class CondVar{
         pthread_cond_broadcast(&raw);
     }
 
+    bool wait_until(Lock& l, int64_t deadline_ms){
+        timespec t{deadline_ms/1000,(deadline_ms % 1000) * 1000000};
+        int rc = pthread_cond_timedwait(&raw,l.mutex().native(),&t);
+        if(rc == 0) return true;
+        if(rc == ETIMEDOUT) return false;
+        throw std::system_error(rc, std::generic_category(), "pthread_cond_timedwait");
+    }
     CondVar(const CondVar&) = delete;
     CondVar& operator=(const CondVar&) = delete;
     CondVar(CondVar&&) = delete;
