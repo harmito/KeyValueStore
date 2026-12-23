@@ -14,6 +14,7 @@
 #include <unordered_map>
 #include "sys/Threads.h"
 #include "app/Executor.h"
+#include "app/Change.h"
 struct Connection{
     Stream s;
     bool closing = false;
@@ -37,14 +38,19 @@ class Reactor{
     int number_Workers = 10;
     Channel<Job> jobs;
    
+    bool verbose;
     KeySpace ks;
     Executor eex;
 
+
+    void on_change(const Change& a){
+        if(verbose) std::fprintf(stderr, "updated %s %s\n", a.reason.c_str(), a.key.c_str());
+    }
     std::vector<std::unique_ptr<Thread>> workers;
     int counter = 0;
     public:
     
-    explicit Reactor(const std::string port) : l(Listener::open(port)), jobs(queue_Size), eex(ks){
+    explicit Reactor(const std::string port, bool verbose) : l(Listener::open(port)), jobs(queue_Size), verbose(verbose), ks([this](const Change& c){on_change(c);}), eex(ks){
         l.set_nonblocking();
         poller.add(pip.read_fd());
         poller.add(l.get());
@@ -53,6 +59,9 @@ class Reactor{
         for(int w = 1; w <= number_Workers; ++w){
             workers.push_back(std::make_unique<Thread>([this, w]{ work(w); }));
         }
+
+        std::fprintf(stdout, "%u\n", l.port());
+        std::fflush(stdout);
     }
     ~Reactor(){
         jobs.close();

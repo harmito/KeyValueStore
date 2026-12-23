@@ -61,7 +61,7 @@ class Listener{
         return sd;
     }
     
-    uint64_t port(){
+    uint16_t port(){
         sockaddr_in a{};
         socklen_t n = sizeof a;
 

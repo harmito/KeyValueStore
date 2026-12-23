@@ -9,7 +9,7 @@
 #include "sys/Threads.h"
 #include <set>
 #include "sys/CondVar.h"
-
+#include "Change.h"
 
 
 struct element{
@@ -30,6 +30,7 @@ class KeySpace{
     bool stopping = false;
 
 
+    std::function<void(const Change& c)> hook;
     std::unique_ptr<Thread> Ticker;
 
 
@@ -37,6 +38,7 @@ class KeySpace{
         
         while(!due.empty() && due.begin()->first <= now){
             auto it = data.find(due.begin()->second);
+            hook({due.begin()->second, "expire"});
             due.erase(due.begin());
             
             if(it != data.end()){
@@ -47,7 +49,7 @@ class KeySpace{
     }
     public:
 
-    KeySpace(){
+    KeySpace(std::function<void(const Change&)> h) : hook(std::move(h)){
         Ticker = std::make_unique<Thread>([this]{ expire_loop(); });
     }
     ~KeySpace(){
@@ -75,7 +77,7 @@ class KeySpace{
                 cv.signal();
             }
         }
-
+        hook({k, "put"});
         del_timeout(now);
     }
   
@@ -85,6 +87,8 @@ class KeySpace{
         del_timeout(now_ms());
         auto it = data.find(k);
         if(it == data.end()) return std::nullopt;
+
+        
         return it->second.value;
     }
 
@@ -95,6 +99,7 @@ class KeySpace{
         if (it == data.end()) return false;
         if (it->second.deadline) due.erase({*it->second.deadline, k});
         data.erase(it);
+        hook({k, "del"});
         return true;
     }
 
@@ -132,6 +137,7 @@ class KeySpace{
         } else {
             it->second.deadline = std::nullopt;
         }
+        hook({k, "touch"});
         return 1; // ok
     }
 
