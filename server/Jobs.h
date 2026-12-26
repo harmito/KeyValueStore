@@ -13,4 +13,5 @@ struct Result{
     int fd;
     uint64_t id;
     std::string text;
+    std::string key1;
 };

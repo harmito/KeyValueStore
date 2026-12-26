@@ -42,6 +42,12 @@ class Client{
         }
     }
 
+    void follow(){
+        while(true){
+            std::string line = read_line();
+            std::printf("%s\n", line.c_str());
+        }
+    }
     Client(const Client&) = delete;
     Client& operator=(const Client&) = delete;
 

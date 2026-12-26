@@ -15,6 +15,7 @@
 #include "sys/Threads.h"
 #include "app/Executor.h"
 #include "app/Change.h"
+#include "app/Watches.h"
 struct Connection{
     Stream s;
     bool closing = false;
@@ -37,7 +38,7 @@ class Reactor{
     int queue_Size = 1024;
     int number_Workers = 10;
     Channel<Job> jobs;
-   
+    Watches watcher;
     bool verbose;
     KeySpace ks;
     Executor eex;
@@ -45,6 +46,15 @@ class Reactor{
 
     void on_change(const Change& a){
         if(verbose) std::fprintf(stderr, "updated %s %s\n", a.reason.c_str(), a.key.c_str());
+        Result r;
+        r.fd = 0;
+        r.id = 0;
+        if(a.reason == "touch"){
+            return;
+        }
+        r.text = "* EVENT " + a.reason + " " + a.key + "\r\n";
+        r.key1 = a.key;
+        results.push(r,pip);
     }
     std::vector<std::unique_ptr<Thread>> workers;
     int counter = 0;
@@ -84,6 +94,7 @@ class Reactor{
 
             for(auto i : brakes){
                 if(mp.find(i) != mp.end()){
+                    watcher.drop(mp.at(i).id);
                     mp.erase(i);
                     poller.remove(i);
                 }
@@ -118,8 +129,24 @@ class Reactor{
                     }
                 }
                 else{
-                    jobs.push({fd,c.id, std::move(req)});
-                    c.busy = true;
+
+                    std::string cmd = req.words[1];
+                    for(auto& i : cmd){
+                        i = toupper(i);
+                    }
+                    if(cmd == "WATCH"){
+                        watcher.add(c.id, req.words[2]);
+                        c.b.append(req.words[0] + " OK watching over " + req.words[2] + "\r\n");
+                        poller.set_write(fd,1);
+                    }else if(cmd == "UNWATCH"){
+                        if(watcher.remove(c.id, req.words[2])) c.b.append(req.words[0] + " OK\r\n");
+                        else c.b.append(req.words[0] + " NO not-watching\r\n");
+                        poller.set_write(fd,1);
+                    }else{
+                        jobs.push({fd,c.id, std::move(req)});
+                        c.busy = true;
+                    }
+                 
                 }
             }
         }
@@ -179,15 +206,27 @@ class Reactor{
             std::deque<Result> d = results.take_all();
 
             for(auto i : d){
-                auto it = mp.find(i.fd);
-                if(it == mp.end() || it->second.id != i.id) continue;
 
-                Connection& c = it->second;
-                c.b.append(i.text);
-                poller.set_write(i.fd, true);
-                
-                c.busy = false;
-                pump(i.fd, c);
+                if(i.fd == 0 && i.id == 0){
+                    for(auto& [fd, c] : mp){
+                        if(c.closing) continue;
+                        if(!watcher.wants(c.id, i.key1)) continue;
+
+                        c.b.append(i.text);
+                        poller.set_write(fd, true);
+                    }
+                }
+                else{
+                    auto it = mp.find(i.fd);
+                    if(it == mp.end() || it->second.id != i.id) continue;
+
+                    Connection& c = it->second;
+                    c.b.append(i.text);
+                    poller.set_write(i.fd, true);
+                    
+                    c.busy = false;
+                    pump(i.fd, c);
+                }
             }
 
         }

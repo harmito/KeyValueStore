@@ -47,7 +47,9 @@ int main(int argc, char** argv){
                 typed += ' ';
                 typed += argv[i];
             }
-            return c.request(typed) == "OK" ? 0 : 1;
+            bool ok = c.request(typed) == "OK";
+            if(ok && strcasecmp(argv[optind], "watch") == 0) c.follow();
+            return ok ? 0 : 1;
         }
 
         bool prompt = isatty(STDIN_FILENO);               // no prompts when a script pipes commands in
