@@ -16,6 +16,7 @@
 #include "app/Executor.h"
 #include "app/Change.h"
 #include "app/Watches.h"
+#include "app/KSView.h"
 struct Connection{
     Stream s;
     bool closing = false;
@@ -23,10 +24,15 @@ struct Connection{
     Recognizer rq;
     Buffer b;
 
+
     uint64_t id;
     bool busy = false;
     std::deque<Request> waiting;
+
+    std::unique_ptr<KSView> kview; 
     Connection(Stream s1, int id) : s(std::move(s1)), id(id) {}
+
+
 };
 class Reactor{
     Listener l;
@@ -42,7 +48,7 @@ class Reactor{
     bool verbose;
     KeySpace ks;
     Executor eex;
-
+    
 
     void on_change(const Change& a){
         if(verbose) std::fprintf(stderr, "updated %s %s\n", a.reason.c_str(), a.key.c_str());
@@ -54,7 +60,7 @@ class Reactor{
         }
         r.text = "* EVENT " + a.reason + " " + a.key + "\r\n";
         r.key1 = a.key;
-        results.push(r,pip);
+        results.push(std::move(r),pip);
     }
     std::vector<std::unique_ptr<Thread>> workers;
     int counter = 0;
@@ -120,6 +126,7 @@ class Reactor{
                 Recognizer::Reply rp = c.rq.reply_to(req);
         
                 if(rp.bad_rq || rp.close) {
+                    if(c.kview) c.kview->fail();
                     c.b.append(rp.text);
                     poller.set_write(fd,1);
                     if(rp.close){
@@ -142,8 +149,22 @@ class Reactor{
                         if(watcher.remove(c.id, req.words[2])) c.b.append(req.words[0] + " OK\r\n");
                         else c.b.append(req.words[0] + " NO not-watching\r\n");
                         poller.set_write(fd,1);
+                    }else if(cmd == "BEGIN"){
+                        if(c.kview) c.b.append(req.words[0] + " NO in-transaction\r\n");
+                        else{
+                            c.kview = std::make_unique<KSView>(ks);
+                            c.b.append(req.words[0] + " OK\r\n");
+                        }
+                        poller.set_write(fd,1);
+                    }else if(cmd == "ABORT"){
+                        if(!c.kview) c.b.append(req.words[0] + " NO no-transaction\r\n");
+                        else{
+                            c.kview.reset();
+                            c.b.append(req.words[0] + " OK\r\n");
+                        }
+                        poller.set_write(fd,1);
                     }else{
-                        jobs.push({fd,c.id, std::move(req)});
+                        jobs.push({fd,c.id, std::move(req), std::move(c.kview)});
                         c.busy = true;
                     }
                  
@@ -205,7 +226,7 @@ class Reactor{
 
             std::deque<Result> d = results.take_all();
 
-            for(auto i : d){
+            for(auto& i : d){
 
                 if(i.fd == 0 && i.id == 0){
                     for(auto& [fd, c] : mp){
@@ -224,6 +245,7 @@ class Reactor{
                     c.b.append(i.text);
                     poller.set_write(i.fd, true);
                     
+                    c.kview = std::move(i.kview);
                     c.busy = false;
                     pump(i.fd, c);
                 }
@@ -233,8 +255,9 @@ class Reactor{
 
         void work(int w){
             while(auto job = jobs.pop()){
-                std::string text = eex.run(job->rq);                     
-                results.push(Result{job->fd, job->id, std::move(text)}, pip); 
+                
+                std::string text = eex.run(job->rq, job->kview);                     
+                results.push(Result{job->fd, job->id, std::move(text), "", std::move(job->kview)}, pip); 
             }   
         }
 

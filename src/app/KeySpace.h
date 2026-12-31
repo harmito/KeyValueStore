@@ -10,11 +10,18 @@
 #include <set>
 #include "sys/CondVar.h"
 #include "Change.h"
-
+#include "sys/syserror_handler.h"
 
 struct element{
     std::string value;
     std::optional<int64_t> deadline;
+    uint64_t version = 0;
+};
+
+struct Entry{
+    std::optional<element> e;
+    std::optional<uint64_t> version;
+    std::string reason;
 };
 class KeySpace{
     Mutex m;
@@ -28,11 +35,11 @@ class KeySpace{
     std::set<std::pair<int64_t,std::string>> due;
     CondVar cv;
     bool stopping = false;
+    uint64_t last_version = 0;
 
 
     std::function<void(const Change& c)> hook;
     std::unique_ptr<Thread> Ticker;
-
 
     bool del_timeout(int64_t now){
         
@@ -47,6 +54,28 @@ class KeySpace{
         }
         return true;
     }
+
+    void apply(const std::string& k, const Entry& x){
+        auto it = data.find(k);
+        if(it == data.end() && !x.e) return;
+
+        if(it != data.end() && it->second.deadline){
+            due.erase({*it->second.deadline, k});
+        }
+
+        if(x.e){
+            element e = *x.e;
+            e.version = ++last_version;
+            if(e.deadline){
+                auto [pos, _] = due.insert({*e.deadline, k});
+                if(pos == due.begin()) cv.signal();
+            }
+            data.insert_or_assign(k, std::move(e));
+        }else{
+            data.erase(it);
+        }
+        hook({k, x.reason});
+    }
     public:
 
     KeySpace(std::function<void(const Change&)> h) : hook(std::move(h)){
@@ -55,57 +84,33 @@ class KeySpace{
     ~KeySpace(){
         stop();
     }
-    void put(const std::string& k, std::string v,std::optional<int64_t> ttl){
-        Lock l(m);
-        int64_t now = now_ms();
-
-        del_timeout(now);
-    
-        element e = {std::move(v), (ttl ? *ttl + now : ttl)};
-
-        if(data.find(k) != data.end()){
-            element& p = data.at(k);
-            if(p.deadline){
-                due.erase(due.find({*p.deadline,k}));
-            }
-        }
-        data.insert_or_assign(k, e);
-        if(ttl) {
-            int64_t deadline = *ttl + now;
-            auto [pos,_] = due.insert({deadline,k});
-            if(pos == due.begin()){
-                cv.signal();
-            }
-        }
-        hook({k, "put"});
-        del_timeout(now);
-    }
-  
-    std::optional<std::string> get(const std::string& k){
+    std::optional<element> get_key(const std::string& k){
         Lock l(m);
 
         del_timeout(now_ms());
         auto it = data.find(k);
         if(it == data.end()) return std::nullopt;
 
-        
-        return it->second.value;
+        return it->second;
     }
 
-    bool del(const std::string& k){
+    bool commit(const std::map<std::string,Entry>& view){
         Lock l(m);
         del_timeout(now_ms());
-        auto it = data.find(k);
-        if (it == data.end()) return false;
-        if (it->second.deadline) due.erase({*it->second.deadline, k});
-        data.erase(it);
-        hook({k, "del"});
+
+        for(auto& [k, x] : view){
+            if(!x.version) continue;
+            auto it = data.find(k);
+            uint64_t now_version = (it == data.end() ? 0 : it->second.version);
+            if(now_version != *x.version) return false;
+        }
+
+        for(auto& [k, x] : view){
+            if(!x.reason.empty()) apply(k, x);
+        }
         return true;
     }
 
-
-   
-    
     std::vector<std::string> scan(std::string_view pattern, size_t limit){
         std::string_view prefix = pattern.substr(0, pattern.find_first_of("*?"));
         std::vector<std::string> out;
@@ -118,47 +123,6 @@ class KeySpace{
         }
         return out;
     }
-
-
-    bool touch(const std::string& k, std::optional<int64_t> ttl){
-
-        Lock l(m);
-        int64_t now = now_ms();
-        del_timeout(now);
-        auto it = data.find(k);
-        if (it == data.end()) return 0;
-
-        if (it->second.deadline) due.erase({*it->second.deadline, k});
-        if (ttl) {
-            int64_t d = now + *ttl;
-            it->second.deadline = d;
-            auto [pos, _] = due.insert({d, k});
-            if (pos == due.begin()) cv.signal();
-        } else {
-            it->second.deadline = std::nullopt;
-        }
-        hook({k, "touch"});
-        return 1; // ok
-    }
-
-    int64_t ttl(const std::string& k){
-        Lock l(m);
-
-
-        int64_t now = now_ms();
-        del_timeout(now);
-        if(data.find(k) == data.end()){
-            return NOT_FOUND;
-        }
-
-        element& e = data.at(k);
-        if(!e.deadline){
-            return NO_TIMEOUT;
-        }
-
-        return *e.deadline - now;
-    }
-   
 
 
     inline int64_t now_ms() {
